@@ -41,7 +41,7 @@ IMAGE_REQUEST_HEADERS = {
 }
 
 app = Flask(__name__)
-jobs_lock = threading.Lock()
+jobs_lock = threading.RLock()
 jobs: dict[str, "CollectJob"] = {}
 image_zip_jobs: dict[str, "ImageZipJob"] = {}
 
@@ -61,6 +61,7 @@ class CollectJob:
     filename: str = ""
     review_count: int = 0
     image_review_count: int = 0
+    image_zip_job_id: str = ""
     error: str = ""
     stop_event: threading.Event = field(default_factory=threading.Event)
 
@@ -79,6 +80,7 @@ class CollectJob:
                 if path.exists():
                     screenshot_url = f"/api/jobs/{self.id}/screenshot"
                     screenshot_updated_at = int(path.stat().st_mtime_ns)
+            image_zip_job = image_zip_jobs.get(self.image_zip_job_id) if self.image_zip_job_id else None
             return {
                 "id": self.id,
                 "url": self.url,
@@ -93,6 +95,7 @@ class CollectJob:
                 "filename": self.filename,
                 "review_count": self.review_count,
                 "image_review_count": self.image_review_count,
+                "image_zip_job": image_zip_job.snapshot() if image_zip_job else None,
                 "error": self.error,
                 "download_url": f"/download/{self.id}" if self.output_path else "",
             }
@@ -344,6 +347,17 @@ def prune_image_zip_jobs() -> None:
             image_zip_jobs.pop(job.id, None)
 
 
+def start_image_zip_job(source_path: Path) -> ImageZipJob:
+    prune_image_zip_jobs()
+    zip_job_id = uuid.uuid4().hex
+    job = ImageZipJob(id=zip_job_id, filename=source_path.name, source_path=str(source_path))
+    with jobs_lock:
+        image_zip_jobs[job.id] = job
+    thread = threading.Thread(target=run_image_zip_job, args=(job,), daemon=True)
+    thread.start()
+    return job
+
+
 def run_image_zip_job(job: ImageZipJob) -> None:
     source_path = Path(job.source_path)
     zip_base = safe_filename(f"{source_path.stem}_이미지", default="naver_review_images")
@@ -491,15 +505,25 @@ def run_collect_job(job: CollectJob) -> None:
         OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
         xlsx_path = OUTPUT_DIR / output_name(product_name)
         save_reviews_xlsx(reviews, xlsx_path)
+        image_review_count = sum(1 for review in reviews if review.image_urls)
+        image_zip_job = None
+        if not job.stop_event.is_set() and image_review_count > 0:
+            image_zip_job = start_image_zip_job(xlsx_path)
 
         with jobs_lock:
             job.status = "stopped" if job.stop_event.is_set() else "done"
             job.output_path = str(xlsx_path)
             job.filename = xlsx_path.name
             job.review_count = len(reviews)
-            job.image_review_count = sum(1 for review in reviews if review.image_urls)
+            job.image_review_count = image_review_count
+            if image_zip_job:
+                job.image_zip_job_id = image_zip_job.id
             job.completed_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         job.add_log(f"엑셀 저장 완료: {xlsx_path.name}")
+        if image_zip_job:
+            job.add_log("이미지 ZIP 자동 생성을 시작했습니다.")
+        elif not job.stop_event.is_set():
+            job.add_log("이미지 URL이 없어 이미지 ZIP 자동 생성을 건너뜁니다.")
     except Exception as exc:
         with jobs_lock:
             job.status = "error"
@@ -634,13 +658,7 @@ def create_image_zip():
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
 
-    prune_image_zip_jobs()
-    zip_job_id = uuid.uuid4().hex
-    job = ImageZipJob(id=zip_job_id, filename=source_path.name, source_path=str(source_path))
-    with jobs_lock:
-        image_zip_jobs[job.id] = job
-    thread = threading.Thread(target=run_image_zip_job, args=(job,), daemon=True)
-    thread.start()
+    job = start_image_zip_job(source_path)
     return jsonify(job.snapshot())
 
 
@@ -1110,6 +1128,31 @@ INDEX_HTML = r"""<!doctype html>
       message.className = "message" + (kind ? " " + kind : "");
     }
 
+    function renderDownloadArea(job) {
+      const parts = [];
+      if (job.download_url) {
+        parts.push(`<a class="download" href="${escapeHtml(job.download_url)}">엑셀 다운로드</a>`);
+      }
+
+      const zipJob = job.image_zip_job;
+      if (zipJob) {
+        if (zipJob.status === "running") {
+          parts.push(`<div class="zip-status">이미지 ZIP 자동 생성 중... ${imageZipProgress(zipJob)}</div>`);
+        } else if (zipJob.status === "done") {
+          parts.push(`
+            <div class="zip-status done">
+              <a class="download" href="${escapeHtml(zipJob.download_url)}">이미지 ZIP 다운로드</a>
+              <div>${imageZipProgress(zipJob)}</div>
+            </div>
+          `);
+        } else {
+          parts.push(`<div class="zip-status error">${escapeHtml(zipJob.error || "이미지 ZIP 자동 생성 중 오류가 발생했습니다.")}</div>`);
+        }
+      }
+
+      downloadArea.innerHTML = parts.join("");
+    }
+
     function renderJob(job) {
       currentJobId = job.id;
       if (job.visible_browser) {
@@ -1131,6 +1174,7 @@ INDEX_HTML = r"""<!doctype html>
       imageCount.textContent = String(job.image_review_count || 0);
       logs.textContent = (job.logs && job.logs.length) ? job.logs.join("\n") : "로그 대기 중입니다.";
       logs.scrollTop = logs.scrollHeight;
+      const autoZipRunning = job.image_zip_job && job.image_zip_job.status === "running";
 
       if (job.status === "running") {
         startBtn.disabled = true;
@@ -1141,16 +1185,18 @@ INDEX_HTML = r"""<!doctype html>
         startBtn.disabled = false;
         stopBtn.disabled = true;
         visibleBrowser.disabled = false;
-        clearInterval(pollTimer);
-        pollTimer = null;
-        loadRecentFiles();
-        if (job.download_url) {
-          downloadArea.innerHTML = `<a class="download" href="${job.download_url}">엑셀 다운로드</a>`;
+        renderDownloadArea(job);
+        if (!autoZipRunning) {
+          clearInterval(pollTimer);
+          pollTimer = null;
+          loadRecentFiles();
         }
         if (job.status === "error") {
           setMessage(job.error || "수집 중 오류가 발생했습니다.", "error");
         } else if (job.status === "stopped") {
           setMessage(job.download_url ? "중지 요청 전까지 수집된 리뷰를 저장했습니다." : "수집이 중지되었습니다.", "done");
+        } else if (autoZipRunning) {
+          setMessage("수집이 완료되어 이미지 ZIP을 자동 생성하고 있습니다.");
         } else {
           setMessage("수집이 완료되었습니다.", "done");
         }
