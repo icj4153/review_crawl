@@ -748,7 +748,7 @@ INDEX_HTML = r"""<!doctype html>
       width: min(1180px, calc(100vw - 32px));
       margin: 28px auto;
       display: grid;
-      grid-template-columns: minmax(0, 1fr) 380px;
+      grid-template-columns: minmax(0, 1fr);
       gap: 18px;
     }
     header {
@@ -955,70 +955,165 @@ INDEX_HTML = r"""<!doctype html>
       font-size: 12px;
       line-height: 1.45;
     }
-    .file-list {
-      display: grid;
-      gap: 12px;
-    }
-    .file-group {
-      display: grid;
-      gap: 9px;
-    }
-    .file-group-title {
-      margin-top: 2px;
-      color: var(--text);
-      font-size: 13px;
-      font-weight: 800;
-    }
-    .file {
+    .file-manager {
       border: 1px solid var(--line);
       border-radius: 8px;
-      padding: 10px;
-      background: #fbfcfe;
+      overflow: hidden;
+      background: #fff;
     }
-    .file.empty {
+    .file-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 9px;
+      background: #f8fafc;
+      border-bottom: 1px solid var(--line);
+    }
+    .file-filters {
+      display: inline-flex;
+      gap: 2px;
+      padding: 2px;
+      border: 1px solid #d6dee8;
+      border-radius: 6px;
+      background: #eef2f7;
+    }
+    .filter-btn {
+      min-height: 28px;
+      padding: 5px 9px;
+      border: 0;
+      border-radius: 4px;
+      background: transparent;
+      color: #435166;
+      font-size: 12px;
+    }
+    .filter-btn.active {
+      background: #fff;
+      color: var(--text);
+      box-shadow: 0 1px 2px rgba(16, 24, 40, .08);
+    }
+    .refresh-files-btn {
+      min-height: 32px;
+      padding: 6px 10px;
+      font-size: 12px;
+      white-space: nowrap;
+    }
+    .file-list {
+      display: grid;
+      gap: 0;
+      max-height: 620px;
+      overflow: auto;
+    }
+    .file-header, .file-row {
+      display: grid;
+      grid-template-columns: minmax(260px, 1fr) 66px 126px 76px 286px;
+      align-items: center;
+      gap: 8px;
+    }
+    .file-header {
+      position: sticky;
+      top: 0;
+      z-index: 1;
+      padding: 8px 10px;
+      background: #f1f5f9;
+      border-bottom: 1px solid var(--line);
+      color: #536173;
+      font-size: 12px;
+      font-weight: 800;
+    }
+    .file-row {
+      min-height: 48px;
+      padding: 8px 10px;
+      border-bottom: 1px solid #edf1f6;
+      background: #fff;
+    }
+    .file-row:hover {
+      background: #f6faff;
+    }
+    .file-row.empty {
+      display: block;
+      padding: 18px 12px;
       color: var(--muted);
       font-size: 12px;
     }
-    .file a {
-      display: block;
-      color: var(--primary);
-      text-decoration: none;
-      font-weight: 700;
-      word-break: break-all;
+    .file-cell {
+      min-width: 0;
     }
     .file-name {
+      display: flex;
+      align-items: center;
+      gap: 8px;
       color: var(--text);
-      font-weight: 800;
-      line-height: 1.45;
-      word-break: break-all;
+      font-size: 13px;
+      font-weight: 700;
+      line-height: 1.35;
+      min-width: 0;
     }
-    .file span {
-      display: block;
-      margin-top: 5px;
+    .file-name-text {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .file-icon {
+      flex: 0 0 auto;
+      width: 22px;
+      height: 26px;
+      border: 1px solid #cfd8e3;
+      border-radius: 3px;
+      background: #fff;
+      position: relative;
+    }
+    .file-icon::before {
+      content: "";
+      position: absolute;
+      right: -1px;
+      top: -1px;
+      width: 8px;
+      height: 8px;
+      border-left: 1px solid #cfd8e3;
+      border-bottom: 1px solid #cfd8e3;
+      background: #eef2f7;
+    }
+    .file-icon.excel {
+      border-color: #9fd2b3;
+      background: #eefaf2;
+    }
+    .file-icon.zip {
+      border-color: #d8c58a;
+      background: #fff8dc;
+    }
+    .file-meta {
       color: var(--muted);
       font-size: 12px;
+      white-space: nowrap;
     }
     .file-actions {
       display: flex;
-      flex-wrap: wrap;
-      gap: 7px;
-      margin-top: 10px;
+      justify-content: flex-end;
+      gap: 5px;
+      min-width: 0;
     }
     .file-actions button,
     .file-actions .download {
-      min-height: 34px;
-      padding: 7px 10px;
+      min-height: 30px;
+      padding: 5px 8px;
       font-size: 12px;
+      white-space: nowrap;
     }
     .file-actions .download {
       display: inline-flex;
       color: #fff;
       word-break: normal;
+      white-space: nowrap;
     }
     .file-actions button.danger {
-      min-height: 34px;
-      padding: 7px 10px;
+      min-height: 30px;
+      padding: 5px 8px;
       font-size: 12px;
+    }
+    .row-zip-status {
+      grid-column: 1 / -1;
+      margin: 0 0 6px 30px;
     }
     .zip-status {
       margin-top: 8px;
@@ -1045,6 +1140,20 @@ INDEX_HTML = r"""<!doctype html>
       }
       .actions button {
         flex: 1;
+      }
+      .file-header {
+        display: none;
+      }
+      .file-row {
+        grid-template-columns: 1fr;
+        gap: 7px;
+      }
+      .file-meta {
+        white-space: normal;
+      }
+      .file-actions {
+        justify-content: flex-start;
+        flex-wrap: wrap;
       }
       pre {
         height: 300px;
@@ -1101,7 +1210,24 @@ INDEX_HTML = r"""<!doctype html>
     <aside class="panel side">
       <h2>파일 관리</h2>
       <div class="side-note">저장된 엑셀과 이미지 ZIP 파일을 다운로드, 이름 변경, 삭제할 수 있습니다.</div>
-      <div id="files" class="file-list"></div>
+      <div class="file-manager">
+        <div class="file-toolbar">
+          <div class="file-filters" aria-label="파일 종류 필터">
+            <button class="filter-btn active" type="button" data-filter="all">전체</button>
+            <button class="filter-btn" type="button" data-filter="excel">엑셀</button>
+            <button class="filter-btn" type="button" data-filter="image_zip">ZIP</button>
+          </div>
+          <button id="refreshFilesBtn" class="secondary refresh-files-btn" type="button">새로고침</button>
+        </div>
+        <div class="file-header" aria-hidden="true">
+          <div>이름</div>
+          <div>종류</div>
+          <div>수정한 날짜</div>
+          <div>크기</div>
+          <div style="text-align:right;">작업</div>
+        </div>
+        <div id="files" class="file-list"></div>
+      </div>
     </aside>
   </main>
 
@@ -1120,8 +1246,11 @@ INDEX_HTML = r"""<!doctype html>
     const browserView = document.getElementById("browserView");
     const browserFrame = document.getElementById("browserFrame");
     const files = document.getElementById("files");
+    const refreshFilesBtn = document.getElementById("refreshFilesBtn");
     let currentJobId = null;
     let pollTimer = null;
+    let fileFilter = "all";
+    let latestManagedFiles = [];
 
     function setMessage(text, kind = "") {
       message.textContent = text;
@@ -1282,8 +1411,8 @@ INDEX_HTML = r"""<!doctype html>
     }
 
     async function startImageZip(filename, button) {
-      const card = button.closest(".file");
-      const statusEl = card.querySelector(".zip-status");
+      const row = button.closest(".file-row");
+      const statusEl = row.querySelector(".zip-status");
       button.disabled = true;
       statusEl.className = "zip-status";
       statusEl.textContent = "이미지 ZIP 생성 작업을 시작합니다.";
@@ -1333,35 +1462,46 @@ INDEX_HTML = r"""<!doctype html>
       return kind === "image_zip" ? "이미지 ZIP" : "엑셀";
     }
 
-    function renderFileCard(file) {
+    function fileKindShortLabel(kind) {
+      return kind === "image_zip" ? "ZIP" : "XLSX";
+    }
+
+    function sortedManagedFiles(items) {
+      return items.slice().sort((a, b) => String(b.updated_at || "").localeCompare(String(a.updated_at || "")));
+    }
+
+    function renderManagedFiles() {
+      const visibleFiles = latestManagedFiles.filter(file => fileFilter === "all" || file.kind === fileFilter);
+      if (!visibleFiles.length) {
+        files.innerHTML = `<div class="file-row empty">표시할 파일이 없습니다.</div>`;
+        return;
+      }
+      files.innerHTML = sortedManagedFiles(visibleFiles).map(renderFileRow).join("");
+    }
+
+    function renderFileRow(file) {
       const isExcel = file.kind === "excel";
-      const downloadText = isExcel ? "엑셀 다운로드" : "ZIP 다운로드";
+      const iconClass = isExcel ? "excel" : "zip";
+      const downloadText = isExcel ? "열기" : "받기";
       const zipButton = isExcel
-        ? `<button class="secondary image-zip-btn" type="button" data-filename="${escapeHtml(file.name)}">이미지 ZIP 생성</button>`
+        ? `<button class="secondary image-zip-btn" type="button" data-filename="${escapeHtml(file.name)}">ZIP 생성</button>`
         : "";
       return `
-        <div class="file" data-kind="${escapeHtml(file.kind)}" data-filename="${escapeHtml(file.name)}">
-          <div class="file-name">${escapeHtml(file.name)}</div>
-          <span>${fileKindLabel(file.kind)} · ${escapeHtml(file.updated_at)} · ${fileSizeLabel(file.size)}</span>
+        <div class="file-row" data-kind="${escapeHtml(file.kind)}" data-filename="${escapeHtml(file.name)}">
+          <div class="file-cell file-name" title="${escapeHtml(file.name)}">
+            <span class="file-icon ${iconClass}" aria-hidden="true"></span>
+            <span class="file-name-text">${escapeHtml(file.name)}</span>
+          </div>
+          <div class="file-cell file-meta">${fileKindShortLabel(file.kind)}</div>
+          <div class="file-cell file-meta">${escapeHtml(file.updated_at)}</div>
+          <div class="file-cell file-meta">${fileSizeLabel(file.size)}</div>
           <div class="file-actions">
             <a class="download" href="${escapeHtml(file.download_url)}">${downloadText}</a>
             ${zipButton}
             <button class="secondary rename-file-btn" type="button">이름 변경</button>
             <button class="danger delete-file-btn" type="button">삭제</button>
           </div>
-          <div class="zip-status" aria-live="polite"></div>
-        </div>
-      `;
-    }
-
-    function renderFileGroup(title, items, emptyText) {
-      const body = items.length
-        ? items.map(renderFileCard).join("")
-        : `<div class="file empty">${emptyText}</div>`;
-      return `
-        <div class="file-group">
-          <div class="file-group-title">${title}</div>
-          ${body}
+          <div class="row-zip-status"><div class="zip-status" aria-live="polite"></div></div>
         </div>
       `;
     }
@@ -1411,17 +1551,24 @@ INDEX_HTML = r"""<!doctype html>
       const excelFiles = data.files || [];
       const imageZips = data.image_zips || [];
       if (!excelFiles.length && !imageZips.length) {
-        files.innerHTML = `<div class="message">저장된 파일이 없습니다.</div>`;
+        latestManagedFiles = [];
+        files.innerHTML = `<div class="file-row empty">저장된 파일이 없습니다.</div>`;
         return;
       }
-      files.innerHTML = [
-        renderFileGroup("엑셀 파일", excelFiles, "저장된 엑셀 파일이 없습니다."),
-        renderFileGroup("이미지 ZIP 파일", imageZips, "생성된 이미지 ZIP 파일이 없습니다.")
-      ].join("");
+      latestManagedFiles = [...excelFiles, ...imageZips];
+      renderManagedFiles();
     }
 
     startBtn.addEventListener("click", startJob);
     stopBtn.addEventListener("click", stopJob);
+    refreshFilesBtn.addEventListener("click", loadRecentFiles);
+    document.querySelectorAll(".filter-btn").forEach(button => {
+      button.addEventListener("click", () => {
+        fileFilter = button.dataset.filter;
+        document.querySelectorAll(".filter-btn").forEach(item => item.classList.toggle("active", item === button));
+        renderManagedFiles();
+      });
+    });
     files.addEventListener("click", event => {
       const imageZipButton = event.target.closest(".image-zip-btn");
       if (imageZipButton) {
@@ -1431,15 +1578,15 @@ INDEX_HTML = r"""<!doctype html>
 
       const renameButton = event.target.closest(".rename-file-btn");
       if (renameButton) {
-        const card = renameButton.closest(".file");
-        renameManagedFile(card.dataset.kind, card.dataset.filename);
+        const row = renameButton.closest(".file-row");
+        renameManagedFile(row.dataset.kind, row.dataset.filename);
         return;
       }
 
       const deleteButton = event.target.closest(".delete-file-btn");
       if (deleteButton) {
-        const card = deleteButton.closest(".file");
-        deleteManagedFile(card.dataset.kind, card.dataset.filename);
+        const row = deleteButton.closest(".file-row");
+        deleteManagedFile(row.dataset.kind, row.dataset.filename);
       }
     });
     loadRecentFiles();
