@@ -27,6 +27,61 @@ except Exception:  # pragma: no cover - surfaced as a runtime dependency error.
 
 LogCallback = Callable[[str], None]
 SUPPORTED_NAVER_STORE_HOSTS = {"smartstore.naver.com", "brand.naver.com"}
+_XVFB_PROCESS: subprocess.Popen | None = None
+_XVFB_LOCK = threading.Lock()
+
+
+def ensure_virtual_display(log: LogCallback | None = None) -> None:
+    """Start an Xvfb display when a headed browser is requested on Linux."""
+    if os.name == "nt" or os.environ.get("DISPLAY"):
+        return
+
+    configured_display = os.getenv("REVIEW_XVFB_DISPLAY", ":99").strip()
+    display = configured_display if configured_display.startswith(":") else f":{configured_display}"
+    socket_name = f"X{display.lstrip(':')}"
+    socket_path = Path("/tmp/.X11-unix") / socket_name
+
+    with _XVFB_LOCK:
+        global _XVFB_PROCESS
+
+        if os.environ.get("DISPLAY"):
+            return
+        if socket_path.exists():
+            os.environ["DISPLAY"] = display
+            if log:
+                log(f"기존 가상 화면 서버를 사용합니다: DISPLAY={display}")
+            return
+        if _XVFB_PROCESS and _XVFB_PROCESS.poll() is None:
+            os.environ["DISPLAY"] = display
+            return
+
+        xvfb_path = shutil.which("Xvfb")
+        if not xvfb_path:
+            raise RuntimeError(
+                "화면 보기 모드로 브라우저를 실행하려면 Xvfb가 필요합니다. "
+                "NAS Docker 이미지를 다시 빌드하거나 headless 모드로 실행하세요."
+            )
+
+        if log:
+            log(f"가상 화면 서버를 시작합니다: DISPLAY={display}")
+        _XVFB_PROCESS = subprocess.Popen(
+            [
+                xvfb_path,
+                display,
+                "-screen",
+                "0",
+                "1365x900x24",
+                "-nolisten",
+                "tcp",
+            ],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.STDOUT,
+        )
+        os.environ["DISPLAY"] = display
+        time.sleep(0.8)
+        if _XVFB_PROCESS.poll() is not None:
+            os.environ.pop("DISPLAY", None)
+            raise RuntimeError("가상 화면 서버(Xvfb)를 시작하지 못했습니다.")
 
 
 def load_env_file(path: Path) -> None:
@@ -551,6 +606,8 @@ class NaverReviewCrawler:
 
     def _collect_with_linux_edge(self, playwright: Any, target_url: str, max_reviews: int, stop_event: threading.Event) -> None:
         self._log(f"Microsoft Edge 실행: {self.edge_path}")
+        if not self.headless:
+            ensure_virtual_display(self._log)
         browser = playwright.chromium.launch(
             executable_path=self.edge_path,
             headless=self.headless,
@@ -581,6 +638,8 @@ class NaverReviewCrawler:
     def _collect_with_chromium(self, playwright: Any, target_url: str, max_reviews: int, stop_event: threading.Event) -> None:
         mode_label = "화면 보기" if not self.headless else "headless"
         self._log(f"Chromium {mode_label} 브라우저 실행 중...")
+        if not self.headless:
+            ensure_virtual_display(self._log)
         browser = playwright.chromium.launch(
             headless=self.headless,
             args=[
