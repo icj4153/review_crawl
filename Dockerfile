@@ -22,4 +22,4 @@ COPY . .
 
 EXPOSE 8502
 
-CMD ["xvfb-run", "-a", "-s", "-screen 0 1365x900x24 -nolisten tcp", "gunicorn", "--bind=0.0.0.0:8502", "--workers=1", "--threads=4", "--timeout=600", "web_app:app"]
+CMD ["sh", "-lc", "export DISPLAY=${DISPLAY:-:99}; Xvfb $DISPLAY -screen 0 1365x900x24 -nolisten tcp >/tmp/xvfb.log 2>&1 & sleep 1; exec gunicorn --bind=0.0.0.0:8502 --workers=1 --threads=4 --timeout=600 web_app:app"]
