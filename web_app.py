@@ -335,6 +335,24 @@ def extension_from_url(url: str, content_type: str = "") -> str:
     return guessed or ".jpg"
 
 
+def option_folder_name(value: object, folders: dict[str, str]) -> str:
+    option = str(value).strip() if value is not None else ""
+    if option in folders:
+        return folders[option]
+    base = re.sub(r'[\x00-\x1f\x7f]', "_", safe_filename(option, default="옵션없음"))
+    base = base[:80].rstrip(" .") or "옵션없음"
+    if re.fullmatch(r"(?i:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\..*)?", base):
+        base = "_" + base
+    used = {name.casefold() for name in folders.values()}
+    candidate = base
+    index = 2
+    while candidate.casefold() in used:
+        candidate = f"{base}_{index}"
+        index += 1
+    folders[option] = candidate
+    return candidate
+
+
 def prune_image_zip_jobs() -> None:
     with jobs_lock:
         if len(image_zip_jobs) <= MAX_IMAGE_ZIP_HISTORY:
@@ -383,6 +401,8 @@ def run_image_zip_job(job: ImageZipJob) -> None:
             except ValueError as exc:
                 raise ValueError("엑셀 파일에서 '평점' 또는 '첨부파일' 열을 찾을 수 없습니다.") from exc
 
+            option_index = headers.index("옵션") if "옵션" in headers else None
+            option_folders: dict[str, str] = {}
             with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
                 for row_number, row in enumerate(rows, start=2):
                     rating = row[rating_index] if rating_index < len(row) else None
@@ -394,6 +414,8 @@ def run_image_zip_job(job: ImageZipJob) -> None:
                     if not image_urls:
                         continue
 
+                    option = row[option_index] if option_index is not None and option_index < len(row) else None
+                    folder = option_folder_name(option, option_folders)
                     with jobs_lock:
                         job.matching_review_count += 1
                         job.total_images += len(image_urls)
@@ -413,7 +435,7 @@ def run_image_zip_job(job: ImageZipJob) -> None:
                                 continue
 
                             ext = extension_from_url(image_url, response.headers.get("Content-Type", ""))
-                            member_name = f"리뷰{row_number}_{image_index}{ext}"
+                            member_name = f"{folder}/리뷰{row_number}_{image_index}{ext}"
                             with archive.open(member_name, "w") as member:
                                 for chunk in response.iter_content(64 * 1024):
                                     if chunk:
