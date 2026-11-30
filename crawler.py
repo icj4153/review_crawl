@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import queue
 import re
 import shutil
 import socket
@@ -450,11 +451,16 @@ class NaverReviewCrawler:
         screenshot_path: Path | None = None,
         screenshot_interval_seconds: float = 1.0,
         log: LogCallback | None = None,
+        manual_commands: queue.Queue | None = None,
+        manual_state: Callable[[bool], None] | None = None,
     ) -> None:
         self.profile_dir = profile_dir or default_profile_dir()
         self.edge_path = edge_path or resolve_edge_path()
         self.browser_mode = browser_mode
         self.headless = headless
+        self.manual_commands = manual_commands
+        self.manual_state = manual_state
+        self._stop_event = threading.Event()
         self.screenshot_path = screenshot_path
         self.screenshot_interval_seconds = screenshot_interval_seconds
         self.log = log or (lambda message: None)
@@ -507,6 +513,7 @@ class NaverReviewCrawler:
         return added
 
     def collect(self, url: str, max_reviews: int, stop_event: threading.Event) -> list[Review]:
+        self._stop_event = stop_event
         if sync_playwright is None:
             raise RuntimeError("playwright가 설치되어 있지 않습니다. 'python -m pip install -r requirements.txt'를 먼저 실행하세요.")
         if self.browser_mode == "edge" and not self.edge_path:
@@ -757,6 +764,8 @@ class NaverReviewCrawler:
                 pass
             if any(keyword in body_text for keyword in ("2단계", "OTP", "보안", "캡차", "자동입력", "인증")):
                 self._log("네이버 추가 인증 또는 보안확인 화면이 표시되었습니다.")
+                if self.manual_commands is not None:
+                    return self._wait_for_manual_login(page)
             else:
                 self._log("네이버 자동 로그인 후에도 로그인 페이지가 유지됩니다.")
             self._capture_screenshot(page, force=True)
@@ -765,6 +774,45 @@ class NaverReviewCrawler:
             self._log(f"네이버 자동 로그인 실패: {exc}")
             self._capture_screenshot(page, force=True)
             return False
+
+    def _wait_for_manual_login(self, page: Page) -> bool:
+        self._log("직접 인증 대기 중입니다. 화면의 입력칸을 클릭하고 답을 입력한 뒤 확인 버튼을 클릭하세요. (최대 10분)")
+        if self.manual_state:
+            self.manual_state(True)
+        deadline = time.monotonic() + 600
+        try:
+            while not self._stop_event.is_set() and time.monotonic() < deadline:
+                if urlparse(page.url).hostname != "nid.naver.com":
+                    return True
+                self._capture_screenshot(page)
+                try:
+                    command = self.manual_commands.get(timeout=0.25)
+                except queue.Empty:
+                    page.wait_for_timeout(100)
+                    continue
+                try:
+                    if command["action"] == "click":
+                        size = page.viewport_size or {"width": 1280, "height": 900}
+                        page.mouse.click(command["x"] * size["width"], command["y"] * size["height"])
+                    elif command["action"] == "text":
+                        page.keyboard.press("Control+A")
+                        page.keyboard.insert_text(command["text"])
+                    elif command["action"] == "enter":
+                        page.keyboard.press("Enter")
+                    page.wait_for_timeout(300)
+                    self._capture_screenshot(page, force=True)
+                except Exception:
+                    self._log("입력을 전달하지 못했습니다. 최신 화면을 확인하고 다시 시도하세요.")
+            self._log("직접 인증 대기가 중지되었거나 시간이 만료되었습니다.")
+            return False
+        finally:
+            if self.manual_state:
+                self.manual_state(False)
+            while not self.manual_commands.empty():
+                try:
+                    self.manual_commands.get_nowait()
+                except queue.Empty:
+                    break
 
     def _is_access_limited_page(self, page: Page) -> bool:
         try:

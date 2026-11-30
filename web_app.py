@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import mimetypes
 import os
+import queue
 import re
 import threading
 import uuid
@@ -64,6 +65,12 @@ class CollectJob:
     image_zip_job_id: str = ""
     error: str = ""
     stop_event: threading.Event = field(default_factory=threading.Event)
+    manual_required: bool = False
+    manual_commands: queue.Queue = field(default_factory=lambda: queue.Queue(maxsize=20))
+
+    def set_manual_state(self, required: bool) -> None:
+        with jobs_lock:
+            self.manual_required = required
 
     def add_log(self, message: str) -> None:
         line = f"[{datetime.now().strftime('%H:%M:%S')}] {message}"
@@ -86,6 +93,7 @@ class CollectJob:
                 "url": self.url,
                 "max_reviews": self.max_reviews,
                 "visible_browser": self.visible_browser,
+                "manual_required": self.manual_required,
                 "status": self.status,
                 "created_at": self.created_at,
                 "completed_at": self.completed_at,
@@ -513,6 +521,8 @@ def run_collect_job(job: CollectJob) -> None:
             headless=False if browser_mode == "edge" else not job.visible_browser,
             screenshot_path=Path(job.screenshot_path) if job.screenshot_path else None,
             log=job.add_log,
+            manual_commands=job.manual_commands,
+            manual_state=job.set_manual_state,
         )
         reviews = crawler.collect(normalized_url, job.max_reviews, job.stop_event)
 
@@ -548,8 +558,9 @@ def run_collect_job(job: CollectJob) -> None:
             job.add_log("이미지 URL이 없어 이미지 ZIP 자동 생성을 건너뜁니다.")
     except Exception as exc:
         with jobs_lock:
-            job.status = "error"
-            job.error = str(exc)
+            job.status = "stopped" if job.stop_event.is_set() else "error"
+            job.error = "" if job.stop_event.is_set() else str(exc)
+            job.manual_required = False
             job.completed_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         job.add_log(f"오류: {exc}")
 
@@ -584,7 +595,7 @@ def create_job():
         url=url,
         max_reviews=max_reviews,
         visible_browser=visible_browser,
-        screenshot_path=str(screenshot_path) if visible_browser else "",
+        screenshot_path=str(screenshot_path),
     )
     with jobs_lock:
         jobs[job.id] = job
@@ -611,6 +622,39 @@ def stop_job(job_id: str):
     job.stop_event.set()
     job.add_log("중지 요청을 보냈습니다. 현재 처리 지점 이후 안전하게 멈춥니다.")
     return jsonify(job.snapshot())
+
+
+@app.post("/api/jobs/<job_id>/manual")
+def manual_input(job_id: str):
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return jsonify({"error": "잘못된 입력입니다."}), 400
+    action = payload.get("action")
+    command = {"action": action}
+    if action == "text":
+        value = payload.get("text")
+        if not isinstance(value, str) or not 1 <= len(value) <= 200:
+            return jsonify({"error": "1~200자로 입력하세요."}), 400
+        command["text"] = value
+    elif action == "click":
+        for key in ("x", "y"):
+            value = payload.get(key)
+            if not isinstance(value, (int, float)) or not 0 <= value <= 1:
+                return jsonify({"error": "잘못된 좌표입니다."}), 400
+            command[key] = value
+    elif action != "enter":
+        return jsonify({"error": "지원하지 않는 입력입니다."}), 400
+    with jobs_lock:
+        job = jobs.get(job_id)
+        if not job:
+            return jsonify({"error": "작업을 찾을 수 없습니다."}), 404
+        if not job.manual_required or job.status != "running" or job.stop_event.is_set():
+            return jsonify({"error": "현재 직접 인증 대기 상태가 아닙니다."}), 409
+        try:
+            job.manual_commands.put_nowait(command)
+        except queue.Full:
+            return jsonify({"error": "입력 처리 중입니다. 잠시 후 다시 시도하세요."}), 429
+    return jsonify({"accepted": True}), 202
 
 
 @app.get("/api/jobs/<job_id>/screenshot")
@@ -1225,6 +1269,14 @@ INDEX_HTML = r"""<!doctype html>
           <span>수집 중 자동 갱신</span>
         </div>
         <div id="browserFrame" class="browser-frame">브라우저가 준비되면 화면이 표시됩니다.</div>
+        <div id="manualControls" hidden style="padding:12px;background:white;color:#263445;">
+          <label for="manualAnswer">보안 확인 직접 입력</label>
+          <p>아래 입력 전, 브라우저 화면의 답 입력칸을 클릭하세요. 입력 전달 후 화면의 확인 버튼을 클릭하세요.</p>
+          <input id="manualAnswer" type="text" maxlength="200" autocomplete="off" placeholder="직접 확인한 답">
+          <button id="manualSend" type="button" class="secondary">입력 전달</button>
+          <button id="manualEnter" type="button" class="secondary">Enter</button>
+          <div id="manualFeedback" role="status"></div>
+        </div>
       </div>
       <pre id="logs">프로그램 사용 준비가 되었습니다.</pre>
     </section>
@@ -1267,6 +1319,34 @@ INDEX_HTML = r"""<!doctype html>
     const downloadArea = document.getElementById("downloadArea");
     const browserView = document.getElementById("browserView");
     const browserFrame = document.getElementById("browserFrame");
+    let manualRequired = false;
+    async function sendManual(command) {
+      const feedback = document.getElementById("manualFeedback");
+      try {
+        const res = await fetch(`/api/jobs/${currentJobId}/manual`, {
+          method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(command)
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error);
+        feedback.textContent = "입력을 전달했습니다. 갱신된 화면을 확인하세요.";
+        if (command.action === "text") document.getElementById("manualAnswer").value = "";
+      } catch (error) { feedback.textContent = error.message; }
+    }
+    browserFrame.addEventListener("click", event => {
+      if (!manualRequired || event.target.tagName !== "IMG") return;
+      const img = event.target;
+      const rect = img.getBoundingClientRect();
+      const scale = Math.min(rect.width / img.naturalWidth, rect.height / img.naturalHeight);
+      const width = img.naturalWidth * scale, height = img.naturalHeight * scale;
+      const x = (event.clientX - rect.left - (rect.width - width) / 2) / width;
+      const y = (event.clientY - rect.top - (rect.height - height) / 2) / height;
+      if (x >= 0 && x <= 1 && y >= 0 && y <= 1) sendManual({action: "click", x, y});
+    });
+    document.getElementById("manualSend").addEventListener("click", () => {
+      const text = document.getElementById("manualAnswer").value;
+      if (text) sendManual({action: "text", text});
+    });
+    document.getElementById("manualEnter").addEventListener("click", () => sendManual({action: "enter"}));
     const files = document.getElementById("files");
     const refreshFilesBtn = document.getElementById("refreshFilesBtn");
     let currentJobId = null;
@@ -1306,7 +1386,9 @@ INDEX_HTML = r"""<!doctype html>
 
     function renderJob(job) {
       currentJobId = job.id;
-      if (job.visible_browser) {
+      manualRequired = !!job.manual_required && job.status === "running";
+      document.getElementById("manualControls").hidden = !manualRequired;
+      if (job.visible_browser || manualRequired) {
         browserView.classList.remove("hidden");
         if (job.screenshot_url) {
           browserFrame.innerHTML = `<img alt="브라우저 화면" src="${job.screenshot_url}?v=${job.screenshot_updated_at}">`;
@@ -1331,7 +1413,7 @@ INDEX_HTML = r"""<!doctype html>
         startBtn.disabled = true;
         stopBtn.disabled = false;
         visibleBrowser.disabled = true;
-        setMessage("리뷰를 수집하고 있습니다. 창을 닫지 마세요.");
+        setMessage(manualRequired ? "보안 확인을 직접 완료해 주세요. 완료되면 수집이 이어집니다." : "리뷰를 수집하고 있습니다. 창을 닫지 마세요.");
       } else {
         startBtn.disabled = false;
         stopBtn.disabled = true;
