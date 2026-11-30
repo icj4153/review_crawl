@@ -547,7 +547,9 @@ class NaverReviewCrawler:
         page.goto(target_url, wait_until="domcontentloaded", timeout=60_000)
         self._capture_screenshot(page, force=True)
         self._recover_login_redirect(page, target_url)
+        self._handle_security_check(page)
         self._retry_access_limited_page(page, target_url)
+        self._handle_security_check(page)
         self._dismiss_popups(page)
         self._product_name = self._read_product_name(page)
         if self._product_name:
@@ -699,6 +701,7 @@ class NaverReviewCrawler:
         self._log("네이버 로그인 정보가 설정되어 상품 접속 전에 먼저 로그인합니다.")
         page.goto(login_url, wait_until="domcontentloaded", timeout=60_000)
         self._capture_screenshot(page, force=True)
+        self._handle_security_check(page)
 
         if "nid.naver.com" not in page.url:
             self._log("이미 네이버 로그인 상태입니다.")
@@ -754,6 +757,7 @@ class NaverReviewCrawler:
                 pass
             page.wait_for_timeout(2_000)
 
+            self._handle_security_check(page)
             if "nid.naver.com" not in page.url:
                 return True
 
@@ -775,6 +779,25 @@ class NaverReviewCrawler:
             self._capture_screenshot(page, force=True)
             return False
 
+    def _security_check_visible(self, page: Page) -> bool:
+        for frame in page.frames:
+            try:
+                text = frame.locator("body").inner_text(timeout=1_000)
+                if any(marker in text for marker in (
+                    "보안 확인을 완료", "보안확인을 완료", "자동입력 방지", "자동입력방지",
+                    "실제 사용자임을 확인", "정답을 입력해주세요",
+                )):
+                    return True
+            except Exception:
+                continue
+        return False
+
+    def _handle_security_check(self, page: Page) -> None:
+        if not self._security_check_visible(page):
+            return
+        if self.manual_commands is None or not self._wait_for_manual_login(page):
+            raise RuntimeError("보안 확인을 완료하지 못했습니다. 수집을 다시 시작한 뒤 직접 인증해 주세요.")
+
     def _wait_for_manual_login(self, page: Page) -> bool:
         self._log("직접 인증 대기 중입니다. 화면의 입력칸을 클릭하고 답을 입력한 뒤 확인 버튼을 클릭하세요. (최대 10분)")
         if self.manual_state:
@@ -782,7 +805,7 @@ class NaverReviewCrawler:
         deadline = time.monotonic() + 600
         try:
             while not self._stop_event.is_set() and time.monotonic() < deadline:
-                if urlparse(page.url).hostname != "nid.naver.com":
+                if not self._security_check_visible(page) and urlparse(page.url).hostname != "nid.naver.com":
                     return True
                 self._capture_screenshot(page)
                 try:
@@ -842,6 +865,7 @@ class NaverReviewCrawler:
             )
 
     def _dismiss_popups(self, page: Page) -> None:
+        self._handle_security_check(page)
         labels = ["닫기", "오늘 하루 보지 않기", "확인"]
         for label in labels:
             try:
@@ -877,6 +901,7 @@ class NaverReviewCrawler:
         for _ in range(20):
             if stop_event.is_set():
                 return
+            self._handle_security_check(page)
             clicked = page.evaluate(
                 """() => {
                     const textOf = (el) => (el.innerText || el.textContent || '').replace(/\\s+/g, ' ').trim();
@@ -907,6 +932,7 @@ class NaverReviewCrawler:
         for _ in range(24):
             if stop_event.is_set():
                 return
+            self._handle_security_check(page)
             clicked = page.evaluate(
                 """() => {
                     const textOf = (el) => (el.innerText || el.textContent || '').replace(/\\s+/g, ' ').trim();
@@ -948,6 +974,7 @@ class NaverReviewCrawler:
                 self._log("요청한 리뷰 수에 도달했습니다.")
                 return
 
+            self._handle_security_check(page)
             reviews = self._extract_reviews_from_screen_text(page)
             added = self._add_reviews(reviews, max_reviews)
             if added:

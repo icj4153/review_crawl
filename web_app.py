@@ -1268,7 +1268,6 @@ INDEX_HTML = r"""<!doctype html>
           브라우저 화면
           <span>수집 중 자동 갱신</span>
         </div>
-        <div id="browserFrame" class="browser-frame">브라우저가 준비되면 화면이 표시됩니다.</div>
         <div id="manualControls" hidden style="padding:12px;background:white;color:#263445;">
           <label for="manualAnswer">보안 확인 직접 입력</label>
           <p>아래 입력 전, 브라우저 화면의 답 입력칸을 클릭하세요. 입력 전달 후 화면의 확인 버튼을 클릭하세요.</p>
@@ -1277,6 +1276,7 @@ INDEX_HTML = r"""<!doctype html>
           <button id="manualEnter" type="button" class="secondary">Enter</button>
           <div id="manualFeedback" role="status"></div>
         </div>
+        <div id="browserFrame" class="browser-frame">브라우저가 준비되면 화면이 표시됩니다.</div>
       </div>
       <pre id="logs">프로그램 사용 준비가 되었습니다.</pre>
     </section>
@@ -1403,6 +1403,7 @@ INDEX_HTML = r"""<!doctype html>
         stopped: "중지됨",
         error: "오류"
       }[job.status] || job.status;
+      if (manualRequired) statusValue.textContent = "직접 인증 대기";
       reviewCount.textContent = String(job.review_count || 0);
       imageCount.textContent = String(job.image_review_count || 0);
       logs.textContent = (job.logs && job.logs.length) ? job.logs.join("\n") : "로그 대기 중입니다.";
