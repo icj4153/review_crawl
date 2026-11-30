@@ -798,6 +798,18 @@ class NaverReviewCrawler:
         if self.manual_commands is None or not self._wait_for_manual_login(page):
             raise RuntimeError("보안 확인을 완료하지 못했습니다. 수집을 다시 시작한 뒤 직접 인증해 주세요.")
 
+    def _click_manual_confirm(self, page: Page) -> None:
+        candidates = []
+        for frame in page.frames:
+            for role in ("button", "link"):
+                for button in frame.get_by_role(role, name="확인", exact=True).all():
+                    if button.is_visible() and button.is_enabled():
+                        candidates.append(button)
+        if len(candidates) != 1:
+            raise RuntimeError("확인 버튼을 하나로 식별할 수 없습니다. 화면에서 직접 클릭하세요.")
+        candidates[0].click(timeout=5_000)
+        self._log("사용자의 확인 요청을 브라우저에 전달했습니다.")
+
     def _wait_for_manual_login(self, page: Page) -> bool:
         self._log("직접 인증 대기 중입니다. 화면의 입력칸을 클릭하고 답을 입력한 뒤 확인 버튼을 클릭하세요. (최대 10분)")
         if self.manual_state:
@@ -822,6 +834,8 @@ class NaverReviewCrawler:
                         page.keyboard.insert_text(command["text"])
                     elif command["action"] == "enter":
                         page.keyboard.press("Enter")
+                    elif command["action"] == "confirm":
+                        self._click_manual_confirm(page)
                     page.wait_for_timeout(300)
                     self._capture_screenshot(page, force=True)
                 except Exception:

@@ -642,7 +642,7 @@ def manual_input(job_id: str):
             if not isinstance(value, (int, float)) or not 0 <= value <= 1:
                 return jsonify({"error": "잘못된 좌표입니다."}), 400
             command[key] = value
-    elif action != "enter":
+    elif action not in {"enter", "confirm"}:
         return jsonify({"error": "지원하지 않는 입력입니다."}), 400
     with jobs_lock:
         job = jobs.get(job_id)
@@ -1270,9 +1270,10 @@ INDEX_HTML = r"""<!doctype html>
         </div>
         <div id="manualControls" hidden style="padding:12px;background:white;color:#263445;">
           <label for="manualAnswer">보안 확인 직접 입력</label>
-          <p>아래 입력 전, 브라우저 화면의 답 입력칸을 클릭하세요. 입력 전달 후 화면의 확인 버튼을 클릭하세요.</p>
+          <p>브라우저 화면의 답 입력칸을 클릭한 뒤 답을 입력하세요. 입력 전달 후 아래의 확인 버튼 누르기를 선택하세요.</p>
           <input id="manualAnswer" type="text" maxlength="200" autocomplete="off" placeholder="직접 확인한 답">
           <button id="manualSend" type="button" class="secondary">입력 전달</button>
+          <button id="manualConfirm" type="button" class="primary">확인 버튼 누르기</button>
           <button id="manualEnter" type="button" class="secondary">Enter</button>
           <div id="manualFeedback" role="status"></div>
         </div>
@@ -1332,7 +1333,7 @@ INDEX_HTML = r"""<!doctype html>
         if (command.action === "text") document.getElementById("manualAnswer").value = "";
       } catch (error) { feedback.textContent = error.message; }
     }
-    browserFrame.addEventListener("click", event => {
+    browserFrame.addEventListener("pointerdown", event => {
       if (!manualRequired || event.target.tagName !== "IMG") return;
       const img = event.target;
       const rect = img.getBoundingClientRect();
@@ -1347,6 +1348,7 @@ INDEX_HTML = r"""<!doctype html>
       if (text) sendManual({action: "text", text});
     });
     document.getElementById("manualEnter").addEventListener("click", () => sendManual({action: "enter"}));
+    document.getElementById("manualConfirm").addEventListener("click", () => sendManual({action: "confirm"}));
     const files = document.getElementById("files");
     const refreshFilesBtn = document.getElementById("refreshFilesBtn");
     let currentJobId = null;
@@ -1391,7 +1393,15 @@ INDEX_HTML = r"""<!doctype html>
       if (job.visible_browser || manualRequired) {
         browserView.classList.remove("hidden");
         if (job.screenshot_url) {
-          browserFrame.innerHTML = `<img alt="브라우저 화면" src="${job.screenshot_url}?v=${job.screenshot_updated_at}">`;
+          let preview = browserFrame.querySelector("img");
+          if (!preview) {
+            preview = document.createElement("img");
+            preview.alt = "브라우저 화면";
+            preview.draggable = false;
+            browserFrame.replaceChildren(preview);
+          }
+          const source = `${job.screenshot_url}?v=${job.screenshot_updated_at}`;
+          if (preview.getAttribute("src") !== source) preview.src = source;
         }
       } else {
         browserView.classList.add("hidden");
